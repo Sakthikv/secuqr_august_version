@@ -31,7 +31,6 @@ import 'package:sensors_plus/sensors_plus.dart';
 import 'main.dart'; // Adjust path based on your folder structure
 import 'package:geolocator/geolocator.dart';
 
-
 class BarcodeScannerView extends StatefulWidget {
   const BarcodeScannerView({super.key});
 
@@ -58,9 +57,7 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
   double shakeThreshold = 15.0;
   bool isShaking = false;
   Uint8List? _croppedImageBytes;
-  bool isDialogVisible_captured = false;
-  bool isDialogVisible_validate = false;
-  bool isDialogVisible_result = false;
+  bool isDialogVisible = false;
   double currentZoomLevel = 1.0;
   DateTime? _lastQRCodeDetectedTime;
   bool _isReinitializing = false;
@@ -72,8 +69,6 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
   QRCodeState _qrCodeState = QRCodeState.waiting;
   String str3 = " ";
   int? _qrStatus;
-  bool _isCameraLockedByOtherApp = false;
-
 
   // Flags for focus & zoom
   bool _isFocusLocked = false;
@@ -84,21 +79,19 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
   bool EnableBarode=true;
   DateTime? _pauseTime;
   bool _isAppMinimized = false;
-
-
   Light? _light;
   bool _isAutoFlashOn = false;
   bool _isDark = false;
   StreamSubscription? _lightSensorSubscription;
   Timer? _flashEnableTimer;
-  Key _detectorViewKey = UniqueKey();
+  bool _isCameraReady = false;
+
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _resetState();
-    reset_pause();
     _initializeGlobalCamera(); // Initialize global camera
     _startResetZoomTimer();
     _startLightSensor();
@@ -106,9 +99,27 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
   }
 
 
-  void reset_pause() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('lastPauseTime'); // This will make pauseTime = null
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
+      // App going to background
+      // if (_controller!.value.isInitialized) {
+      //   _controller!.dispose();
+      // }
+    } else if (state == AppLifecycleState.resumed) {
+
+      // App returning — reinitialize camera
+      if(isDialogVisible){
+
+        _qrCodeState = QRCodeState.scanning;
+
+      }
+      else{
+        _qrCodeState = QRCodeState.waiting;
+        _resetState();
+      }
+    }
   }
   void _startLightSensor() {
     _light = Light();
@@ -116,11 +127,10 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
       _lightSensorSubscription = _light!.lightSensorStream.listen((lux) {
         if (!_isAutoFlashOn && !_cameraPause && !_isCapturing) {
           final bool isNowDark = lux < 12; // Adjust threshold as needed
-          if(mounted) {
-            setState(() {
-              _isDark = isNowDark;
-            });
-          }
+          setState(() {
+            _isDark = isNowDark;
+          });
+
           if (_isDark && !_isAutoFlashOn) {
             _flashEnableTimer = Timer(const Duration(seconds: 3), () {
               if (_isDark && mounted && !_isAutoFlashOn) {
@@ -139,14 +149,12 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
   }
 
   Future<void> _turnOnFlash() async {
-    if (_isAutoFlashOn || _cameraController == null||isDialogVisible_captured) return;
+    if (_isAutoFlashOn || _cameraController == null||isDialogVisible) return;
     try {
       _cameraController!.setFlashMode(FlashMode.torch);
-      if(mounted) {
-        setState(() {
-          _isAutoFlashOn = true;
-        });
-      }
+      setState(() {
+        _isAutoFlashOn = true;
+      });
     } catch (e) {
       debugPrint("Failed to turn on flash: $e");
     }
@@ -156,11 +164,9 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
     if (!_isAutoFlashOn || _cameraController == null) return;
     try {
       _cameraController!.setFlashMode(FlashMode.off);
-      if(mounted) {
-        setState(() {
-          _isAutoFlashOn = false;
-        });
-      }
+      setState(() {
+        _isAutoFlashOn = false;
+      });
     } catch (e) {
       debugPrint("Failed to turn off flash: $e");
     }
@@ -180,9 +186,7 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
     _qrCodeState = QRCodeState.waiting;
     _isLoading = false;
     _cameraPause = false;
-    isDialogVisible_captured = false;
-    isDialogVisible_result=false;
-    isDialogVisible_validate=false;
+    isDialogVisible = false;
     _isAutoFlashOn = false;
     _isDark = false;
     _lastQRCodeDetectedTime = null;
@@ -201,22 +205,18 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
     enableStabilization();
     if (_cameraController != null &&
         _cameraController!.value.isInitialized) {
-      if(mounted) {
-        setState(() {
-          _isCameraInitialized = true;
-        });
-      }
+      setState(() {
+        _isCameraInitialized = true;
+      });
     } else {
       await _cameraService.initializeCamera();
       // _cameraController!.setFlashMode(FlashMode.off);
 
       _isCameraInitialized = true;
       if (!mounted) return;
-      if(mounted) {
-        setState(() {
-          _cameraController = _cameraService.cameraController;
-        });
-      }
+      setState(() {
+        _cameraController = _cameraService.cameraController;
+      });
     }
   }
 
@@ -277,15 +277,11 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
         !_isCapturing) {
       final targetZoom = 1.3;
       if (currentZoomLevel < targetZoom) {
-        if(mounted) {
-          setState(() => _isZoomDone = false);
-        }
+        setState(() => _isZoomDone = false);
         await _smoothZoomTo(targetZoom, MediaQuery.of(context).size);
-        if(mounted) {
-          setState(() {
-            _isZoomDone = true;
-          });
-        }
+        setState(() {
+          _isZoomDone = true;
+        });
       }
     }
   }
@@ -305,18 +301,15 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
     }
 
     if (currentZoomLevel >= targetZoomLevel) return;
-    if(mounted) {
-      setState(() {
-        _isZoomDone = false;
-      });
-    }
+
+    setState(() {
+      _isZoomDone = false;
+    });
 
     await _smoothZoomTo(targetZoomLevel, screenSize);
-    if(mounted) {
-      setState(() {
-        _isZoomDone = true;
-      });
-    }
+    setState(() {
+      _isZoomDone = true;
+    });
   }
 
   Future<void> _smoothZoomTo(double targetZoomLevel, Size screenSize,
@@ -383,6 +376,7 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
       _flashEnableTimer!.cancel();
     }
     WidgetsBinding.instance.removeObserver(this);
+
     super.dispose();
   }
 
@@ -395,12 +389,17 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
           children: [
             _isCameraInitialized
                 ? DetectorView(
-              key: _detectorViewKey,
+              onCameraStateChanged: (ready) {
+                setState(() {
+                  _isCameraReady = ready;
+                });
+              },
+
               title: 'Barcode Scanner',
               customPaint: _customPaint,
               text: _text,
               onImage: (inputImage) {
-                if (!isDialogVisible_captured &&
+                if (!isDialogVisible &&
                     !_isCapturing &&
                     !_isBusy) {
                   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -412,7 +411,6 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
               },
               initialCameraLensDirection: _cameraLensDirection,
               onCameraLensDirectionChanged: (value) =>
-
                   setState(() => _cameraLensDirection = value),
               qrCodeState: _qrCodeState,
             )
@@ -479,6 +477,8 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
   bool _isInGracePeriod = false; // Prevents immediate re-scan after return
 
   Future<void> _processImage(InputImage inputImage, Size screenSize) async {
+
+    // _cameraController!.setFlashMode(FlashMode.off);
     // 🔒 Strong guard — block if busy, paused, or already processing
     if (!_canProcess ||
         _isBusy ||
@@ -490,12 +490,9 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
     }
 
     _isBusy = true;
-
-    if (mounted) {
-      setState(() {
-        _text = '';
-      });
-    }
+    setState(() {
+      _text = '';
+    });
 
     try {
       final barcodes = await _barcodeScanner.processImage(inputImage);
@@ -505,22 +502,9 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
         return;
       }
 
-      // === QR Code Handling ===
+      // === QR Code Handling (Unchanged) ===
       final qrCode = barcodes.firstWhereOrNull((b) => b.format == BarcodeFormat.qrCode);
       if (qrCode != null) {
-        final barcodeRect = qrCode.boundingBox;
-
-        // 🔴 CRITICAL: Wait for valid previewSize before proceeding
-        final previewSize = _cameraController?.value.previewSize;
-        if (previewSize == null) {
-          debugPrint("Skipped QR processing: previewSize not ready");
-          return; // Prevent crash in _setFixedFocus
-        }
-
-        final size = barcodeRect.width * barcodeRect.height *
-            (previewSize.width / screenSize.width) *
-            (previewSize.height / screenSize.height);
-
         _cancelResetZoomTimer();
         _lastQRCodeDetectedTime = DateTime.now();
 
@@ -530,74 +514,68 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
             inputImage.metadata!.size!,
             inputImage.metadata!.rotation!,
             _cameraLensDirection,
-                (calculatedSize) {
+                (size) {
               SchedulerBinding.instance.addPostFrameCallback((_) {
-                if (!mounted) return;
-
-                setState(() {
-                  _barcodeSize = calculatedSize;
-                });
-
-                final barcodeRect = qrCode.boundingBox;
-
-                if (_barcodeSize < 6000) {
-                  _adjustZoom(calculatedSize, barcodeRect, screenSize);
-                } else if (_barcodeSize >= 6000 && !_isCapturing) {
-                  if (mounted) {
-                    setState(() {
-                      _qrCodeState = QRCodeState.scanning;
-                    });
+                if (mounted) {
+                  setState(() {
+                    _barcodeSize = size;
+                  });
+                  final barcodeRect = qrCode.boundingBox;
+                  if (_barcodeSize < 6000) {
+                    _adjustZoom(size, barcodeRect, screenSize);
+                  } else if (_barcodeSize >= 6000) {
+                    if (!_isCapturing && (_captureTimer == null || !_captureTimer!.isActive)) {
+                      setState(() {
+                        _qrCodeState = QRCodeState.scanning;
+                      });
+                      _startStabilityCheck(barcodeRect, screenSize);
+                      _startCaptureTimer(barcodeRect);
+                    }
                   }
-                  // ✅ Only call if previewSize is confirmed non-null
-                  _startStabilityCheck(barcodeRect, screenSize);
-                  _startCaptureTimer(barcodeRect);
                 }
               });
             },
             _cameraSize ?? Size.zero,
           );
-
-          if (mounted) {
-            setState(() {
-              _customPaint = CustomPaint(painter: painter);
-              _qrCodeState = QRCodeState.scanning;
-            });
-          }
+          _customPaint = CustomPaint(painter: painter);
+          setState(() {
+            _qrCodeState = QRCodeState.scanning;
+          });
         }
 
-        return; // Exit early after QR handling
+        _isBusy = false;
+        _checkQRCodeTimeout();
+        return;
       }
 
-      // === Non-QR Barcode Handling ===
+      // === Non-QR Barcode Handling (Fixed) ===
       final barcode = barcodes.firstWhereOrNull((b) =>
-      b.format != BarcodeFormat.qrCode &&
-          b.rawValue != null &&
-          b.rawValue!.isNotEmpty);
+      b.format != BarcodeFormat.qrCode && b.rawValue != null && b.rawValue!.isNotEmpty);
 
       if (barcode == null) {
         _isBusy = false;
         return;
       }
-
-      if (EnableBarode) {
+      if(EnableBarode) {
         final String rawValue = barcode.rawValue!;
 
-        if (mounted) {
-          setState(() {
-            _isProcessingBarcode = true;
-            _isCapturing = true;
-            _cameraPause = true;
-          });
-        }
+        // 🛑 Lock everything
+        setState(() {
+          _isProcessingBarcode = true;
+          _isCapturing = true;
+          _cameraPause = true;
+        });
 
-        // Pause preview to stop further frames
+        // ⛔ Pause camera FIRST — stops all future frame processing
         try {
           await _cameraController?.pausePreview();
         } catch (e) {
           debugPrint("Failed to pause preview: $e");
         }
 
-        // Delay navigation to allow UI to settle
+        //showTopSnackbar(context, 'Barcode scanned: $rawValue');
+
+        // 🚀 Delay navigation slightly for safety
         Future.delayed(const Duration(milliseconds: 100), () {
           if (!mounted || !_isProcessingBarcode) return;
 
@@ -607,42 +585,42 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
               builder: (context) => ProductDetailsPage1(upc: rawValue),
             ),
           ).then((_) {
-            if (!mounted) return;
+            // ✅ On return: enter grace period
+            if (mounted) {
+              setState(() {
+                _isInGracePeriod = true;
+                _isProcessingBarcode = false;
+                _isCapturing = false;
+                _cameraPause = false;
+                _qrCodeState = QRCodeState.waiting;
+              });
 
-            // Enter grace period
-            setState(() {
-              _isInGracePeriod = true;
-              _isProcessingBarcode = false;
-              _isCapturing = false;
-              _cameraPause = false;
-              _qrCodeState = QRCodeState.waiting;
-            });
+              // Resume camera
+              _cameraController?.resumePreview().catchError((e) {
+                debugPrint("Failed to resume preview: $e");
+              });
 
-            // Resume preview safely
-            _cameraController?.resumePreview().catchError((e) {
-              debugPrint("Failed to resume preview: $e");
-            });
-
-            // Exit grace period after delay
-            Future.delayed(const Duration(seconds: 1, milliseconds: 500), () {
-              if (mounted) {
-                setState(() {
-                  _isInGracePeriod = false;
-                });
-              }
-            });
+              // Allow scanning again after 1.5 seconds
+              Future.delayed(const Duration(seconds: 1, milliseconds: 500), () {
+                if (mounted) {
+                  setState(() {
+                    _isInGracePeriod = false;
+                  });
+                  // showTopSnackbar(context, "Scanning resumed");
+                }
+              });
+            }
           });
         });
       }
-    } catch (e, stack) {
-      debugPrint('Error processing image: $e\n$stack');
+    } catch (e) {
+      debugPrint('Error processing image: $e');
     } finally {
-      if (mounted) {
-        _isBusy = false;
-      }
+      _isBusy = false;
       _checkQRCodeTimeout();
     }
   }
+
   void _handleBarcodeScanned(String upc) {
     // Stop further scanning temporarily
     _cameraController?.pausePreview();
@@ -692,11 +670,9 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
   }
 
   void _resetZoomLevel() async {
-    if(mounted) {
-      setState(() {
-        currentZoomLevel = 1.0;
-      });
-    }
+    setState(() {
+      currentZoomLevel = 1.0;
+    });
     if (_cameraController != null) {
       await _cameraController!.setZoomLevel(currentZoomLevel);
     }
@@ -706,18 +682,14 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
     _cameraController!.setFlashMode(FlashMode.off);
     _resetZoomLevel();
     if (_isLoading || _isReinitializing) return;
-    if(mounted) {
-      setState(() {
-        _isLoading = true;
-        _isCapturing = false;
-        isDialogVisible_captured = false;
-        isDialogVisible_result=false;
-        isDialogVisible_validate=false;
-        _isZoomDone = true;
-        _isReinitializing = false;
-        _isButtonDisabled = false;
-      });
-    }
+    setState(() {
+      _isLoading = true;
+      _isCapturing = false;
+      isDialogVisible = false;
+      _isZoomDone = true;
+      _isReinitializing = false;
+      _isButtonDisabled = false;
+    });
     _captureTimer?.cancel();
     _resetZoomTimer?.cancel();
     _resetState();
@@ -726,14 +698,12 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
         _resetFocus();
         _startResetZoomTimer();
         _cameraController?.resumePreview();
-        if(mounted) {
-          setState(() {
-            _isLoading = false;
-            _isReinitializing = false;
-            _cameraPause = false;
-            _qrCodeState = QRCodeState.waiting;
-          });
-        }
+        setState(() {
+          _isLoading = false;
+          _isReinitializing = false;
+          _cameraPause = false;
+          _qrCodeState = QRCodeState.waiting;
+        });
       }
     });
   }
@@ -757,12 +727,10 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
     }
 
     try {
-      if(mounted) {
-        setState(() {
-          _isCapturing = true; // Set the flag immediately upon starting
-          _customPaint = null;
-        });
-      }
+      setState(() {
+        _isCapturing = true; // Set the flag immediately upon starting
+        _customPaint = null;
+      });
 
       // --- Rest of your existing checks and setup ---
       if (isShaking) {
@@ -784,12 +752,10 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
 
       if (barcodes.isEmpty) {
         // Reset capture state if no barcodes found
-        if(mounted) {
-          setState(() {
-            _isCapturing = false;
-            _barcodeSize = 0;
-          });
-        }
+        setState(() {
+          _isCapturing = false;
+          _barcodeSize = 0;
+        });
         return;
       }
 
@@ -798,7 +764,8 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
 
       // --- Pause Preview ---
       _cameraController?.setFlashMode(FlashMode.off);
-      await _cameraController?.pausePreview(); // Pause after taking the picture
+      // await _cameraController?.pausePreview(); // Pause after taking the picture
+      _cameraPause=true;
       _cameraController?.setFlashMode(FlashMode.off);
 
       // --- Image Processing (Cropping, Resizing) ---
@@ -807,11 +774,9 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
         debugPrint("Failed to decode captured image.");
         // Decide how to handle this, maybe just reset flags?
         // _startScanning(); // This might be too aggressive, consider resetting flags only
-        if(mounted) {
-          setState(() {
-            _isCapturing = false; // Allow new captures
-          });
-        }
+        setState(() {
+          _isCapturing = false; // Allow new captures
+        });
         // Resume preview if needed immediately
         if (_cameraController != null && !_cameraController!.value.isStreamingImages) {
           try {
@@ -854,9 +819,9 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
       _croppedImageBytes = pngData; // Store the processed image bytes
 
       // --- Show Dialog ---
-      if (_croppedImageBytes != null && !isDialogVisible_captured && mounted) {
+      if (_croppedImageBytes != null && !isDialogVisible && mounted) {
         setState(() {
-          isDialogVisible_captured = true;
+          isDialogVisible = true;
         });
         showDialog(
           context: context,
@@ -872,12 +837,10 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
       // --- ALWAYS Reset Capture Flags ---
       // Even if an error occurs, we need to allow new captures eventually.
       // However, be careful about timing with resumePreview.
-      if(mounted) {
-        setState(() {
-          _isCapturing = false; // Allow new captures
-          // _cameraPause = false; // Usually pause is set when showing dialog, don't reset here unless needed
-        });
-      }
+      setState(() {
+        _isCapturing = false; // Allow new captures
+        // _cameraPause = false; // Usually pause is set when showing dialog, don't reset here unless needed
+      });
       if(_isAutoFlashOn && _isCapturing)
         await  _cameraController?.setFlashMode(FlashMode.off);
       // --- Resume Preview ---
@@ -897,30 +860,25 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
     if (_cameraPause ||
         _cameraController == null ||
         !_cameraController!.value.isInitialized) return;
-
     try {
       Offset focusPoint = const Offset(0.5, 0.5); // Default center
       if (barcodeRect != null) {
         final previewSize = _cameraController!.value.previewSize;
-        if (previewSize == null) {
-          debugPrint("Cannot set focus: previewSize is null");
-          return; // 🔴 Prevent crash
+        if (previewSize != null) {
+          final centerX = (barcodeRect.left + barcodeRect.right) / 2;
+          final centerY = (barcodeRect.top + barcodeRect.bottom) / 2;
+          final normalizedX = centerX / previewSize.width;
+          final normalizedY = centerY / previewSize.height;
+          focusPoint = Offset(
+            normalizedX.clamp(0.0, 1.0),
+            normalizedY.clamp(0.0, 1.0),
+          );
         }
-        final centerX = (barcodeRect.left + barcodeRect.right) / 2;
-        final centerY = (barcodeRect.top + barcodeRect.bottom) / 2;
-        final normalizedX = centerX / previewSize.width;
-        final normalizedY = centerY / previewSize.height;
-        focusPoint = Offset(
-          normalizedX.clamp(0.0, 1.0),
-          normalizedY.clamp(0.0, 1.0),
-        );
       }
-
-      // ✅ Only call if preview size is available
       await _cameraController!.setFocusPoint(focusPoint);
-      await Future.delayed(const Duration(milliseconds: 150));
+      await Future.delayed(const Duration(milliseconds: 150)); // Fast focus lock
     } catch (e) {
-      debugPrint('Error setting fixed focus: $e'); // Safe catch
+      debugPrint('Error setting fixed focus: $e');
     }
   }
 
@@ -946,7 +904,6 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
     return androidInfo.id;
   }
   void showValidationLoadingDialog(BuildContext context) {
-
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -1010,7 +967,6 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
     );
   }
   Future<void> sendImageToApi(Uint8List imageBytes) async {
-    isDialogVisible_validate=true;
     showValidationLoadingDialog(context);
     var uuid = Uuid();
     String sessId = uuid.v1();
@@ -1021,6 +977,8 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
     String uniqIdWithoutHyphens = uniqId.replaceAll('-', '');
     String scndDtm = DateFormat("yyyy-MM-dd HH-mm").format(DateTime.now());
     String origIp = await _getIpAddress();
+    print(
+        "\nsessid:${sessId}\nscnd_val:${scndVal}\nlat_long:${latLong}\nmobi_os:${mobiOs}\nuniq_id:${uniqIdWithoutHyphens }\norig_ip:${origIp}\nscnd_dtm:${scndDtm}\n");
     // Ensure no trailing space in the URL
     final url = Uri.parse('https://scnapi.secuqr.com/api/vldqr');
     final request = http.MultipartRequest('POST', url);
@@ -1080,11 +1038,10 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
             // Handle potential error or leave productDetails as null
           }
         }
-        if(mounted) {
-          setState(() {
-            _qrStatus = status;
-          });
-        }
+
+        setState(() {
+          _qrStatus = status;
+        });
 
         // Determine which image bytes to save/show (binobj preferred)
         Uint8List imageToShow = binObjBytes ?? imageBytes;
@@ -1385,11 +1342,9 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
                           onPressed: _isButtonDisabled
                               ? null
                               : () {
-                            if(mounted) {
-                              setState(() {
-                                _isButtonDisabled = true;
-                              });
-                            }
+                            setState(() {
+                              _isButtonDisabled = true;
+                            });
                             Navigator.of(context).pop();
                             _startScanning();
                           },
@@ -1445,19 +1400,16 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
         // --- Reset flags that might prevent capture ---
         // Be careful about _cameraPause if the camera is actually paused.
         // _startScanning handles pausing/resuming.
-        if(mounted) {
-          setState(() {
-            _isCapturing = false; // Ensure this is false
-            _isBusy = false; // Ensure this is false
-            _isProcessingBarcode =
-            false; // Ensure this is false if used in non-QR path
-            _qrCodeState = QRCodeState.waiting; // Reset UI state
-            _customPaint = null; // Clear overlay
-            _text = '';
-            // Keep _croppedImageBytes if needed, or clear if appropriate
-            // _croppedImageBytes = null; // Depends on desired behavior
-          });
-        }
+        setState(() {
+          _isCapturing = false; // Ensure this is false
+          _isBusy = false; // Ensure this is false
+          _isProcessingBarcode = false; // Ensure this is false if used in non-QR path
+          _qrCodeState = QRCodeState.waiting; // Reset UI state
+          _customPaint = null; // Clear overlay
+          _text = '';
+          // Keep _croppedImageBytes if needed, or clear if appropriate
+          // _croppedImageBytes = null; // Depends on desired behavior
+        });
 
         // --- Resume scanning logic ---
         // Use _startScanning to properly re-initialize state, or carefully resume manually
@@ -1500,10 +1452,6 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
     String resultTitle;
     double cen = 20;
     String resultMessage1;
-    isDialogVisible_validate=false;
-    isDialogVisible_result=true;
-
-
 
     // Determine UI elements based on _qrStatus
     switch (_qrStatus) {
@@ -1602,9 +1550,6 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
                     onPressed: () {
                       // Close the current dialog first
                       Navigator.of(context).pop();
-
-                      isDialogVisible_result=false;
-
                       // Navigate to ProductDetailsPage1 and pass productDetails
                       _navigateToProductDetails(context, productDetails);
                     },
@@ -1633,14 +1578,10 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
                   onPressed: _isButtonDisabled
                       ? null
                       : () {
-                    if(mounted) {
-                      setState(() {
-                        _isButtonDisabled = true;
-                      });
-                    }
+                    setState(() {
+                      _isButtonDisabled = true;
+                    });
                     Navigator.of(context).pop();
-
-                    isDialogVisible_result=false;
                     _startScanning();
                   },
                   child: const Text("Close", style: TextStyle(fontSize: 15)),
@@ -1673,155 +1614,6 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> with WidgetsBin
   }
 
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) async {
-    final prefs = await SharedPreferences.getInstance();
-
-    // Always turn off torch when app lifecycle changes
-    if (_cameraController?.value.flashMode == FlashMode.torch) {
-      _cameraController?.setFlashMode(FlashMode.off);
-    }
-
-    if (state == AppLifecycleState.paused) {
-      // Handle flash turn off
-      if (_cameraController?.value.flashMode == FlashMode.torch) {
-        _cameraController?.setFlashMode(FlashMode.off);
-        if (mounted) {
-          setState(() {
-            _isAutoFlashOn = false;
-          });
-        }
-      }
-
-      try {
-        await _cameraController?.pausePreview();
-      } catch (e) {
-        debugPrint("Failed to pause preview: $e");
-      }
-
-      _isAppMinimized = true;
-      _pauseTime = DateTime.now();
-      prefs.setString('lastPauseTime', _pauseTime!.toIso8601String());
-    } else if (state == AppLifecycleState.resumed) {
-      if (mounted) {
-        setState(() {
-          _isAutoFlashOn = false;
-        });
-      }
-
-      _isAppMinimized = false;
-
-      final pauseString = prefs.getString('lastPauseTime');
-      DateTime? pauseTime = pauseString != null
-          ? DateTime.tryParse(pauseString)
-          : null;
-      final duration = DateTime.now().difference(pauseTime ?? DateTime.now());
-
-      debugPrint("App resumed after ${duration.inSeconds} seconds");
-
-      bool shouldReinit = false;
-
-      // ✅ Try testing the camera's ability to stream
-      if (_cameraController != null) {
-        try {
-          await _cameraController!.startImageStream((image) {});
-          await _cameraController!.stopImageStream();
-          _isCameraLockedByOtherApp = false;
-          debugPrint("Camera stream test passed. No reinit needed.");
-        } catch (e) {
-          _isCameraLockedByOtherApp = true;
-          debugPrint("Camera stream test failed: $e");
-
-          // ✅ Only reinit if the pause duration is long enough (user probably opened camera app)
-          if (duration.inSeconds >= 3) {
-            debugPrint(
-                "Camera might have been used by another app. Will reinit.");
-            shouldReinit = true;
-          }
-        }
-      }
-
-      // ✅ Fallback: also reinit if no stream available at all
-      if (_cameraController == null ||
-          !_cameraController!.value.isInitialized) {
-        shouldReinit = true;
-      }
-
-      if (shouldReinit) {
-        // Your full reinitialization code...
-        debugPrint("\nReinitializing camera...\n");
-
-        setState(() {
-          _isLoading = true;
-          _cameraController = null;
-          _isCameraInitialized = false;
-        });
-
-        try {
-          print("Stopping image stream...");
-          await _cameraController?.stopImageStream();
-        } catch (e) {
-          debugPrint("Error stopping image stream: $e");
-        }
-
-        try {
-          print("Disposing old camera service...");
-          _captureTimer?.cancel();
-          _resetZoomTimer?.cancel();
-          await _cameraService.disposeCamera();
-        } catch (e) {
-          debugPrint("Error disposing camera: $e");
-        }
-
-        try {
-          print("Initializing new camera...");
-          await _cameraService.initializeCamera();
-          _cameraController = _cameraService.cameraController;
-
-          if (mounted) {
-            setState(() {
-              _isCameraInitialized = true;
-              _isLoading = false;
-              _qrCodeState = QRCodeState.waiting;
-              _customPaint = null;
-              _text = null;
-              _detectorViewKey = UniqueKey();
-            });
-          }
-
-          if (isDialogVisible_validate || isDialogVisible_captured || isDialogVisible_result) {
-            try {
-              _cameraService.cameraController.pausePreview();
-              //  await _cameraController?.pausePreview();
-              setState(() {
-                _cameraPause = true;
-              });
-            } catch (e) {
-              debugPrint("Failed to pause camera preview after reinit: $e");
-            }
-          }
-          else {
-            _startResetZoomTimer();
-            _resetState();
-          }
-
-          _isCameraLockedByOtherApp = false; // ✅ Reset after success
-        } catch (e) {
-          debugPrint("Error initializing camera: $e");
-        }
-      } else {
-        if (!isDialogVisible_captured) {
-          try {
-            await _cameraController?.resumePreview();
-          } catch (e) {
-            debugPrint("Failed to resume preview: $e");
-          }
-        }
-      }
-
-      reset_pause();
-    }
-  }
 
 
 
