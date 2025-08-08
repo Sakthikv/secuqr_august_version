@@ -19,7 +19,7 @@ class DetectorView extends StatefulWidget {
     this.onCameraFeedReady,
     this.onDetectorViewModeChanged,
     this.onCameraLensDirectionChanged,
-    required this.qrCodeState, // Add a parameter for QR code state
+    required this.qrCodeState, required Null Function(dynamic ready) onCameraStateChanged, // Add a parameter for QR code state
   });
 
   final String title;
@@ -50,6 +50,10 @@ class _DetectorViewState extends State<DetectorView> {
   Widget build(BuildContext context) {
     return _mode == DetectorViewMode.liveFeed
         ? CameraView(
+      // onCameraStateChanged: (ready) {
+      //   // forward to BarcodeScannerView if needed
+      //   debugPrint("Camera ready: $ready");
+      // },
       customPaint: widget.customPaint,
       onImage: widget.onImage,
       onCameraFeedReady: widget.onCameraFeedReady,
