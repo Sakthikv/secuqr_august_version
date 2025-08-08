@@ -33,7 +33,7 @@ class CameraView extends StatefulWidget {
   State<CameraView> createState() => _CameraViewState();
 }
 
-class _CameraViewState extends State<CameraView> {
+class _CameraViewState extends State<CameraView> with WidgetsBindingObserver{
   static List<CameraDescription> _cameras = [];
   CameraController? _controller;
   int _cameraIndex = -1;
@@ -41,7 +41,11 @@ class _CameraViewState extends State<CameraView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+
     _initialize();
+
+
   }
 
   void _initialize() async {
@@ -57,13 +61,30 @@ class _CameraViewState extends State<CameraView> {
     if (_cameraIndex != -1) {
       _startLiveFeed();
     }
+
   }
 
   @override
   void dispose() {
     _stopLiveFeed();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+
   }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
+      // App going to background
+      if (_controller!.value.isInitialized) {
+        _controller!.dispose();
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      // App returning — reinitialize camera
+      _initialize();
+    }
+  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -80,7 +101,7 @@ class _CameraViewState extends State<CameraView> {
     final borderWidth = screenWidth * 0.01;
 
     return Scaffold(
-      backgroundColor: Colors.transparent,
+      backgroundColor: Colors.white,
       body: Stack(
         fit: StackFit.expand,
         children: [
